@@ -91,8 +91,10 @@ $body = @{
     draft      = [bool]$Draft
     prerelease = [bool]$Prerelease
 } | ConvertTo-Json -Compress
+# Отправляем тело строго в UTF-8, иначе кириллица в описании релиза превращается в кракозябры.
+$bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($body)
 
-$rel = Invoke-RestMethod -Uri "$Api/releases" -Method Post -Headers $Headers -Body $body -ContentType "application/json" -TimeoutSec 30
+$rel = Invoke-RestMethod -Uri "$Api/releases" -Method Post -Headers $Headers -Body $bodyBytes -ContentType "application/json; charset=utf-8" -TimeoutSec 30
 Write-Host "Создан релиз: $($rel.html_url)  id=$($rel.id)"
 
 function Upload-Asset($releaseId, $path) {
