@@ -4,6 +4,17 @@
 атомарно устанавливает новую версию и запускает игру. Написан на C# (WinForms, .NET Framework 4.x,
 ничего устанавливать пользователю не нужно).
 
+## Где скачать
+
+- Лаунчер (Windows, zip): https://github.com/kirito2626/neon-arena/releases/latest/download/NeonLauncher.zip
+- Страница релизов: https://github.com/kirito2626/neon-arena/releases
+- Исходники: https://github.com/kirito2626/neon-arena
+
+Распакуйте `NeonLauncher.zip` в любую папку и запустите `NeonLauncher.exe` — он скачает
+и установит последнюю версию игры из GitHub Releases, а при следующих запусках будет
+сам проверять обновления. Адрес обновлений уже прописан: лаунчер всегда смотрит на
+последний релиз (`.../releases/latest/download/manifest.json`).
+
 ## Что лежит в папке
 
 ```
@@ -15,7 +26,7 @@ Launcher/
   scripts/build-launcher.ps1    собрать exe из исходников
   scripts/pack-release.ps1      упаковать сборку игры в zip + manifest.json с SHA-256
   scripts/pack-launcher.ps1     упаковать готовый дистрибутив лаунчера
-  scripts/publish-release.ps1   опубликовать релиз на GitHub Releases (через gh CLI)
+  scripts/publish-release.ps1   опубликовать релиз на GitHub Releases (GitHub REST API, токен из git-кред или GITHUB_TOKEN)
   scripts/serve-updates.ps1     локальный HTTP-сервер для проверки обновлений
   neon.ico                      иконка лаунчера
 ```
@@ -35,7 +46,7 @@ Launcher/
   "version": "1.1.0",
   "releasedAt": "2026-12-31",
   "notes": "Что нового…",
-  "url": "https://github.com/USER/REPO/releases/download/v1.1.0/NeonArena-1.1.0.zip",
+  "url": "https://github.com/kirito2626/neon-arena/releases/download/v1.1.0/NeonArena-1.1.0.zip",
   "sha256": "e63b6e0f9db3ffb665c7384a056108c02e94f1d8ec07084da8bf860b67a9b6a9",
   "size": 33911179,
   "executable": "NeonArena.exe"
@@ -72,27 +83,30 @@ Launcher\bin\neon-launcher-cli.exe -manifest http://127.0.0.1:8765/manifest.json
 
 ## Публикация в интернет (GitHub Releases)
 
-Нужны git-репозиторий с remote `origin` на GitHub и установленный GitHub CLI (`winget install GitHub.cli`,
-затем `gh auth login`).
+Репозиторий: `kirito2626/neon-arena` (публичный). Скрипт публикации использует GitHub REST API;
+токен берётся из переменной `GITHUB_TOKEN`, из `gh auth token` (если установлен GitHub CLI)
+или из сохранённых git-кред (Git Credential Manager).
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File Launcher\scripts\publish-release.ps1 -Version 1.1.0 -Notes "Что нового"
+# выпустить новую версию игры на GitHub
+powershell -ExecutionPolicy Bypass -File Launcher\scripts\publish-release.ps1 -Version 1.2.0 -Notes "Что нового"
+
+# приложить к релизу дистрибутив лаунчера (одним из способов)
+powershell -ExecutionPolicy Bypass -File Launcher\scripts\publish-release.ps1 -Version 1.2.0 -NoPack -ExtraAssets "Release\NeonLauncher.zip"
+gh release upload v1.2.0 Release\NeonLauncher.zip --clobber
 ```
 
-Скрипт упакует архив, создаст релиз `v1.1.0`, загрузит zip и `manifest.json`. После этого укажите адрес
-манифеста релиза и пересоберите дистрибутив лаунчера:
+Скрипт упакует архив с `url` на этот релиз, создаст тег `v1.2.0`, загрузит `NeonArena-<версия>.zip`
+и `manifest.json`. Лаунчер у игроков настроен на постоянный адрес
+`https://github.com/kirito2626/neon-arena/releases/latest/download/manifest.json` — он всегда указывает
+на последний выпущенный релиз, поэтому **адрес в лаунчере менять не нужно**: после публикации новой
+версии она автоматически появится у всех игроков как обновление.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File Launcher\scripts\pack-launcher.ps1 -ManifestUrl "https://github.com/USER/REPO/releases/download/v1.1.0/manifest.json"
-```
+К релизу приложен и сам лаунчер: `https://github.com/kirito2626/neon-arena/releases/latest/download/NeonLauncher.zip`.
 
-Получится `Release\NeonLauncher.zip` — его и раздавайте игрокам. Чтобы выпустить следующее обновление,
-снова прогоните `publish-release.ps1` с новой версией: лаунчер сам увидит новый `manifest.json`
-и предложит обновиться. Адрес манифеста в уже розданном лаунчере менять не нужно — он всегда смотрит
-на последний релиз по этому адресу.
-
-> Если репозиторий приватный, ссылки GitHub Releases требуют авторизации; для раздачи игрокам
-> используйте публичный репозиторий или любой HTTPS-хостинг, где лежат zip и manifest.json.
+> GitHub отдаёт `releases/latest` только для опубликованных (не черновых) релизов; если релиз создан
+> как draft, `latest/download/...` вернёт 404 до его публикации. Ссылки GitHub Releases требуют
+> публичного репозитория — иначе авторизацию.
 
 ## Сборка лаунчера из исходников
 

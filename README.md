@@ -57,21 +57,20 @@ Build/Shots/                 скриншоты и report.txt из автоте�
 
 ## Лаунчер и обновления
 
-В папке `Launcher/` лежит отдельная программа **NeonLauncher.exe**: проверяет сервер обновлений,
-скачивает новую версию игры, сверяет SHA-256, устанавливает её и запускает игру.
-Готовый дистрибутив лаунчера — `Release/NeonLauncher.zip`, релизы игры (zip + manifest.json) —
-в `Release/`. Подробности, публикация на GitHub Releases и проверка через локальный сервер
-описаны в `Launcher/README.md`.
+Репозиторий на GitHub: https://github.com/kirito2626/neon-arena
+Релизы и автообновления: https://github.com/kirito2626/neon-arena/releases
 
-Коротко:
+В папке `Launcher/` лежит отдельная программа **NeonLauncher.exe**: проверяет обновления на GitHub,
+скачивает новую версию игры, сверяет SHA-256, устанавливает её и запускает игру.
+Готовый дистрибутив лаунчера — https://github.com/kirito2626/neon-arena/releases/latest/download/NeonLauncher.zip
+(и локально `Release/NeonLauncher.zip`). Лаунчер настроен на постоянный адрес
+`https://github.com/kirito2626/neon-arena/releases/latest/download/manifest.json`, поэтому новые
+релизы подхватываются автоматически. Подробности и публикация — в `Launcher/README.md`.
+
+Выпустить обновление:
 
 ```powershell
-# упаковать игру (zip + manifest.json с SHA-256)
-powershell -File Launcher\scripts\pack-release.ps1 -Version 1.1.0 -Notes "Что нового" -BaseUrl "http://127.0.0.1:8765/"
-# поднять локальный сервер обновлений
-powershell -File Launcher\scripts\serve-updates.ps1 -Port 8765
-# запустить лаунчер
-Launcher\bin\NeonLauncher.exe
+powershell -File Launcher\scripts\publish-release.ps1 -Version 1.2.0 -Notes "Что нового"
 ```
 
 ## Автотест
