@@ -66,7 +66,9 @@ try {
         size        = $Size
         executable  = $Executable
     }
-    $Manifest | ConvertTo-Json -Depth 4 | Set-Content -Path $ManifestPath -Encoding UTF8
+    # Без BOM: строгие JSON-парсеры не любят BOM в начале файла.
+    $ManifestJson = $Manifest | ConvertTo-Json -Depth 4
+    [System.IO.File]::WriteAllText($ManifestPath, $ManifestJson, (New-Object System.Text.UTF8Encoding($false)))
 
     Write-Host ""
     Write-Host "Архив:    $ZipPath"
