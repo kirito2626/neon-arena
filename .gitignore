@@ -1,0 +1,32 @@
+# Unity
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+*.csproj
+*.sln
+*.user
+*.pidb
+*.booproj
+*.svd
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+sysinfo.txt
+
+# Builds and releases (публикуются как GitHub Releases)
+Build/
+Release/
+
+# Test data and service files
+Launcher/bin/
+Launcher/test-*/
+*.log
+
+# OS / IDE
+.vs/
+.idea/
+.DS_Store
+Thumbs.db
