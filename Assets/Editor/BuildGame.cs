@@ -47,7 +47,7 @@ public static class BuildGame
         PlayerSettings.productName = "Neon Arena";
         PlayerSettings.companyName = "Kaz Games";
         PlayerSettings.SetApplicationIdentifier(UnityEditor.Build.NamedBuildTarget.Standalone, "com.kazgames.neonarena");
-        PlayerSettings.bundleVersion = "1.0";
+        PlayerSettings.bundleVersion = "1.2.0";
         PlayerSettings.defaultScreenWidth = 1600;
         PlayerSettings.defaultScreenHeight = 900;
         PlayerSettings.fullScreenMode = FullScreenMode.Windowed;

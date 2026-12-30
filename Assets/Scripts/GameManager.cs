@@ -3,8 +3,16 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 
 public enum GameState { Title, Playing, Paused, GameOver }
-public enum EnemyKind { Grunt, Tank, Shooter, Splitter, Mini }
+public enum EnemyKind { Grunt, Tank, Shooter, Splitter, Mini, Tentacle }
 public enum PickupType { Health, Rapid, Bomb }
+
+/// <summary>Прямоугольное препятствие на арене (ось-выровненное по X/Z).</summary>
+public class WallBlock
+{
+    public GameObject go;
+    public float cx, cz, hx, hz;
+    public float grow;
+}
 
 public class Bullet
 {
@@ -71,7 +79,7 @@ public class ScorePopup
 public class GameManager : MonoBehaviour
 {
     public static GameManager I { get; private set; }
-    public const string Version = "1.1.0";
+    public const string Version = "1.2.0";
     public const float Half = 11.2f;
 
     public GameState State { get; private set; } = GameState.Title;
@@ -101,10 +109,11 @@ public class GameManager : MonoBehaviour
     public Camera Cam { get; private set; }
 
     // Материалы и текстуры (создаются в Awake).
-    [System.NonSerialized] public Material playerMat, coreMat, ringMat, glowMat, gruntMat, tankMat, shooterMat, splitterMat, miniMat, floorMat, wallMat, bulletMat, pickupRingMat;
+    [System.NonSerialized] public Material playerMat, coreMat, ringMat, glowMat, gruntMat, tankMat, shooterMat, splitterMat, miniMat, tentacleMat, wallMat, wallEdgeMat, floorMat, bulletMat, pickupRingMat;
     [System.NonSerialized] public AudioClip sndShoot, sndHit, sndExplode, sndHurt, sndDash, sndPickup, sndWave, sndClick, sndGameOver, music;
 
     public readonly List<Enemy> Enemies = new List<Enemy>();
+    public readonly List<WallBlock> Walls = new List<WallBlock>();
     public readonly List<Pickup> Pickups = new List<Pickup>();
     public readonly List<Spark> Sparks = new List<Spark>();
     public readonly List<Shockwave> Shockwaves = new List<Shockwave>();
@@ -292,7 +301,9 @@ public class GameManager : MonoBehaviour
         shooterMat = Solid("ShooterMat", new Color(0.62f, 0.3f, 0.05f), new Color(1f, 0.55f, 0.14f), 1.6f);
         splitterMat = Solid("SplitterMat", new Color(0.3f, 0.12f, 0.55f), new Color(0.62f, 0.36f, 1f), 1.6f);
         miniMat = Solid("MiniMat", new Color(0.42f, 0.3f, 0.55f), new Color(0.82f, 0.62f, 1f), 1.5f);
+        tentacleMat = Solid("TentacleMat", new Color(0.04f, 0.36f, 0.3f), new Color(0.16f, 0.95f, 0.72f), 1.7f);
         wallMat = Solid("WallMat", new Color(0.035f, 0.06f, 0.12f), new Color(0.12f, 0.45f, 0.9f), 0.9f);
+        wallEdgeMat = Solid("WallEdgeMat", new Color(0.08f, 0.42f, 0.55f), new Color(0.25f, 0.85f, 1f), 1.6f);
 
         ringMat = Additive("RingMat", ringTex, new Color(1f, 1f, 1f, 0.8f));
         glowMat = Additive("GlowMat", glowTex, Color.white);
@@ -335,6 +346,271 @@ public class GameManager : MonoBehaviour
         if (mat != null) go.GetComponent<Renderer>().sharedMaterial = mat;
         go.transform.SetParent(parent, false);
         return go.transform;
+    }
+
+    // ---------- Стены и коллизии (2D, в плоскости X/Z) ----------
+
+    public static float RectDist(float px, float pz, float cx, float cz, float hx, float hz)
+    {
+        float dx = Mathf.Max(Mathf.Abs(px - cx) - hx, 0f);
+        float dz = Mathf.Max(Mathf.Abs(pz - cz) - hz, 0f);
+        return Mathf.Sqrt(dx * dx + dz * dz);
+    }
+
+    static bool Slab(float center, float half, float origin, float dir, ref float tmin, ref float tmax)
+    {
+        if (Mathf.Abs(dir) < 1e-6f) return Mathf.Abs(origin - center) <= half;
+        float inv = 1f / dir;
+        float t1 = (center - half - origin) * inv;
+        float t2 = (center + half - origin) * inv;
+        if (t1 > t2) { float tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tmin) tmin = t1;
+        if (t2 < tmax) tmax = t2;
+        return tmin <= tmax;
+    }
+
+    /// <summary>Пересекает ли отрезок a-b (в плоскости X/Z) хотя бы одну стену.</summary>
+    public bool SegmentBlocked(Vector3 a, Vector3 b, float pad = 0f)
+    {
+        for (int i = 0; i < Walls.Count; i++)
+        {
+            WallBlock w = Walls[i];
+            float tmin = 0f, tmax = 1f;
+            if (!Slab(w.cx, w.hx + pad, a.x, b.x - a.x, ref tmin, ref tmax)) continue;
+            if (!Slab(w.cz, w.hz + pad, a.z, b.z - a.z, ref tmin, ref tmax)) continue;
+            return true;
+        }
+        return false;
+    }
+
+    public bool IsWallAt(Vector3 p, float pad = 0f)
+    {
+        for (int i = 0; i < Walls.Count; i++)
+        {
+            WallBlock w = Walls[i];
+            if (p.x > w.cx - w.hx - pad && p.x < w.cx + w.hx + pad && p.z > w.cz - w.hz - pad && p.z < w.cz + w.hz + pad) return true;
+        }
+        return false;
+    }
+
+    public Vector3 ResolveCircle(Vector3 pos, float radius, out bool blocked)
+    {
+        blocked = false;
+        pos.y = 0f;
+        for (int iter = 0; iter < 3; iter++)
+        {
+            bool any = false;
+            for (int i = 0; i < Walls.Count; i++)
+            {
+                WallBlock w = Walls[i];
+                float nx = Mathf.Clamp(pos.x, w.cx - w.hx, w.cx + w.hx);
+                float nz = Mathf.Clamp(pos.z, w.cz - w.hz, w.cz + w.hz);
+                float dx = pos.x - nx, dz = pos.z - nz;
+                float d2 = dx * dx + dz * dz;
+                if (d2 >= radius * radius) continue;
+                if (d2 > 1e-8f)
+                {
+                    float d = Mathf.Sqrt(d2);
+                    pos.x = nx + dx / d * radius;
+                    pos.z = nz + dz / d * radius;
+                }
+                else
+                {
+                    float l = pos.x - (w.cx - w.hx), r = (w.cx + w.hx) - pos.x;
+                    float b = pos.z - (w.cz - w.hz), t = (w.cz + w.hz) - pos.z;
+                    float m = Mathf.Min(Mathf.Min(l, r), Mathf.Min(b, t));
+                    if (m == l) pos.x = w.cx - w.hx - radius;
+                    else if (m == r) pos.x = w.cx + w.hx + radius;
+                    else if (m == b) pos.z = w.cz - w.hz - radius;
+                    else pos.z = w.cz + w.hz + radius;
+                }
+                any = true;
+            }
+            if (!any) break;
+            blocked = true;
+        }
+        return pos;
+    }
+
+    /// <summary>Выталкивает точку из стен, чтобы туда можно было поставить объект радиуса radius.</summary>
+    public Vector3 FindFreePoint(Vector3 p, float radius)
+    {
+        Vector3 cur = new Vector3(Mathf.Clamp(p.x, -Half + 1f, Half - 1f), 0f, Mathf.Clamp(p.z, -Half + 1f, Half - 1f));
+        for (int iter = 0; iter < 4; iter++)
+        {
+            bool moved = false;
+            for (int i = 0; i < Walls.Count; i++)
+            {
+                WallBlock w = Walls[i];
+                if (cur.x > w.cx - w.hx - radius && cur.x < w.cx + w.hx + radius && cur.z > w.cz - w.hz - radius && cur.z < w.cz + w.hz + radius)
+                {
+                    float l = cur.x - (w.cx - w.hx - radius);
+                    float r = (w.cx + w.hx + radius) - cur.x;
+                    float b = cur.z - (w.cz - w.hz - radius);
+                    float t = (w.cz + w.hz + radius) - cur.z;
+                    float m = Mathf.Min(Mathf.Min(l, r), Mathf.Min(b, t));
+                    if (m == l) cur.x = w.cx - w.hx - radius;
+                    else if (m == r) cur.x = w.cx + w.hx + radius;
+                    else if (m == b) cur.z = w.cz - w.hz - radius;
+                    else cur.z = w.cz + w.hz + radius;
+                    moved = true;
+                }
+            }
+            cur.x = Mathf.Clamp(cur.x, -Half + 0.9f, Half - 0.9f);
+            cur.z = Mathf.Clamp(cur.z, -Half + 0.9f, Half - 0.9f);
+            if (!moved) break;
+        }
+        cur.y = 0f;
+        return cur;
+    }
+
+    /// <summary>
+    /// Ищет ближайшую точку на поверхности стены (внутренней или внешней рамки арены)
+    /// и нормаль от стены наружу. Нужно спруту для крепления щупалец.
+    /// </summary>
+    public bool FindWallAnchor(Vector3 from, float maxDist, out Vector3 anchor, out Vector3 normal)
+    {
+        anchor = from; normal = Vector3.forward;
+        bool found = false;
+        float best = maxDist;
+        for (int i = 0; i < Walls.Count; i++)
+        {
+            WallBlock w = Walls[i];
+            float nx = Mathf.Clamp(from.x, w.cx - w.hx, w.cx + w.hx);
+            float nz = Mathf.Clamp(from.z, w.cz - w.hz, w.cz + w.hz);
+            Vector3 pt = new Vector3(nx, 0f, nz);
+            Vector3 d = pt - from; d.y = 0f;
+            float dist = d.magnitude;
+            Vector3 n;
+            if (dist < 0.05f)
+            {
+                // Точка внутри стены — берём ближайшую грань.
+                float l = from.x - (w.cx - w.hx), r = (w.cx + w.hx) - from.x;
+                float b = from.z - (w.cz - w.hz), t = (w.cz + w.hz) - from.z;
+                float m = Mathf.Min(Mathf.Min(l, r), Mathf.Min(b, t));
+                if (m == l) { pt = new Vector3(w.cx - w.hx, 0f, from.z); n = Vector3.left; dist = l; }
+                else if (m == r) { pt = new Vector3(w.cx + w.hx, 0f, from.z); n = Vector3.right; dist = r; }
+                else if (m == b) { pt = new Vector3(from.x, 0f, w.cz - w.hz); n = Vector3.back; dist = b; }
+                else { pt = new Vector3(from.x, 0f, w.cz + w.hz); n = Vector3.forward; dist = t; }
+            }
+            else
+            {
+                n = -d / dist;
+            }
+            if (dist < best) { best = dist; anchor = pt; normal = n; found = true; }
+        }
+        // Внешняя рамка арены (чуть внутри, чтобы щупальце «лежало» на стене).
+        float B = Half - 0.15f;
+        float czc = Mathf.Clamp(from.z, -B, B);
+        float cxc = Mathf.Clamp(from.x, -B, B);
+        Vector3[] pts = {
+            new Vector3(B, 0f, czc), new Vector3(-B, 0f, czc),
+            new Vector3(cxc, 0f, B), new Vector3(cxc, 0f, -B)
+        };
+        Vector3[] ns = { Vector3.left, Vector3.right, Vector3.back, Vector3.forward };
+        for (int i = 0; i < 4; i++)
+        {
+            float dist = Vector3.Distance(from, pts[i]);
+            if (dist < best) { best = dist; anchor = pts[i]; normal = ns[i]; found = true; }
+        }
+        return found;
+    }
+
+    void ClearWalls()
+    {
+        for (int i = 0; i < Walls.Count; i++)
+            if (Walls[i].go != null) Destroy(Walls[i].go);
+        Walls.Clear();
+    }
+
+    void GenerateWalls(int w)
+    {
+        ClearWalls();
+        // Количество растёт с волной, но с элементом случайности.
+        int baseCount = Mathf.Clamp(2 + w / 2, 2, 6);
+        int count = Mathf.Clamp(baseCount + Random.Range(-1, 2), 2, 7);
+        const float wallH = 0.62f;
+        float bodyGrow = Random.Range(0f, 1f);
+        float playerX = Player != null ? PlayerPos.x : 0f;
+        float playerZ = Player != null ? PlayerPos.z : 0f;
+
+        for (int i = 0; i < count; i++)
+        {
+            for (int tries = 0; tries < 50; tries++)
+            {
+                bool horizontal = Random.value < 0.5f;
+                float len = Random.Range(1.9f, 3.9f) + Mathf.Min(0.9f, w * 0.06f);
+                float thick = Random.Range(0.55f, 0.85f);
+                float hx = horizontal ? len * 0.5f : thick * 0.5f;
+                float hz = horizontal ? thick * 0.5f : len * 0.5f;
+                const float margin = 1.9f;
+                float rangeX = Half - margin - hx;
+                float rangeZ = Half - margin - hz;
+                if (rangeX < 0.5f || rangeZ < 0.5f) continue;
+                float cx = Random.Range(-rangeX, rangeX);
+                float cz = Random.Range(-rangeZ, rangeZ);
+
+                // Не застраиваем центр (точку спавна игрока) и место, где игрок стоит сейчас.
+                if (RectDist(0f, 0f, cx, cz, hx, hz) < 3.6f) continue;
+                if (RectDist(playerX, playerZ, cx, cz, hx, hz) < 2.4f) continue;
+                bool ok = true;
+                for (int j = 0; j < Walls.Count; j++)
+                {
+                    WallBlock o = Walls[j];
+                    float ddx = Mathf.Max(0f, Mathf.Abs(cx - o.cx) - (hx + o.hx));
+                    float ddz = Mathf.Max(0f, Mathf.Abs(cz - o.cz) - (hz + o.hz));
+                    float sep = Mathf.Sqrt(ddx * ddx + ddz * ddz);
+                    if (sep < 1.5f) { ok = false; break; }
+                }
+                if (!ok) continue;
+
+                GameObject go = new GameObject("WallBlock_" + i);
+                go.transform.SetParent(transform, false);
+                go.transform.position = new Vector3(cx, 0f, cz);
+                WallBlock wb = new WallBlock { go = go, cx = cx, cz = cz, hx = hx, hz = hz, grow = 0f };
+                Transform body = CreatePrimitiveLocal(PrimitiveType.Cube, "Body", go.transform, wallMat);
+                body.localPosition = new Vector3(0f, wallH * 0.5f, 0f);
+                body.localScale = new Vector3(hx * 2f, wallH, hz * 2f);
+                // Неоновая окантовка сверху.
+                float ew = 0.075f, ey = wallH + 0.025f, wz = hz * 2f, wx = hx * 2f;
+                Transform e1 = CreatePrimitiveLocal(PrimitiveType.Cube, "Edge", go.transform, wallEdgeMat);
+                e1.localPosition = new Vector3(0f, ey, hz - 0.01f); e1.localScale = new Vector3(wx + ew, 0.06f, ew);
+                Transform e2 = CreatePrimitiveLocal(PrimitiveType.Cube, "Edge", go.transform, wallEdgeMat);
+                e2.localPosition = new Vector3(0f, ey, -hz + 0.01f); e2.localScale = new Vector3(wx + ew, 0.06f, ew);
+                Transform e3 = CreatePrimitiveLocal(PrimitiveType.Cube, "Edge", go.transform, wallEdgeMat);
+                e3.localPosition = new Vector3(hx - 0.01f, ey, 0f); e3.localScale = new Vector3(ew, 0.06f, wz + ew);
+                Transform e4 = CreatePrimitiveLocal(PrimitiveType.Cube, "Edge", go.transform, wallEdgeMat);
+                e4.localPosition = new Vector3(-hx + 0.01f, ey, 0f); e4.localScale = new Vector3(ew, 0.06f, wz + ew);
+                go.transform.localScale = new Vector3(1f, 0.15f, 1f);
+                Walls.Add(wb);
+
+                Shockwave(new Vector3(cx, 0f, cz), new Color(0.3f, 0.85f, 1f, 0.8f), Mathf.Max(hx, hz) * 1.4f, Mathf.Max(hx, hz) * 5f, 0.45f);
+                for (int k = 0; k < 4; k++)
+                {
+                    Vector3 corner = new Vector3(cx + (k % 2 == 0 ? -hx : hx), 0f, cz + (k < 2 ? -hz : hz));
+                    SpawnSpark(corner, Vector3.zero, 0.7f, 0.3f, new Color(0.35f, 0.9f, 1f, 0.8f), 1.2f);
+                }
+                bodyGrow = Random.Range(0.2f, 0.5f);
+                break;
+            }
+        }
+        if (Walls.Count > 0)
+        {
+            PlaySfx(sndWave, 0.35f, 1.45f);
+            Debug.Log($"[NEON] walls generated for wave {w}: count={Walls.Count} requested={count}");
+        }
+    }
+
+    void UpdateWalls(float dt)
+    {
+        for (int i = 0; i < Walls.Count; i++)
+        {
+            WallBlock w = Walls[i];
+            if (w.grow >= 1f || w.go == null) continue;
+            w.grow = Mathf.Min(1f, w.grow + dt * 3.2f);
+            float g = 1f - (1f - w.grow) * (1f - w.grow);
+            w.go.transform.localScale = new Vector3(1f, Mathf.Lerp(0.15f, 1f, g), 1f);
+        }
     }
 
     void CreateArena()
@@ -448,12 +724,13 @@ public class GameManager : MonoBehaviour
 
         UpdateBullets(dt);
         UpdatePickups(dt);
+        UpdateWalls(dt);
         ApplyCamera();
 
         // Журнал отладки для автоматических тестов.
         frameCount++;
         if (frameCount % 120 == 0)
-            Debug.Log($"[NEON] state={State} score={Score} wave={Wave} hp={Health} enemies={Enemies.Count} bullets={playerBullets.Count} picks={Pickups.Count} queue={spawnQueue.Count}");
+            Debug.Log($"[NEON] state={State} score={Score} wave={Wave} hp={Health} enemies={Enemies.Count} bullets={playerBullets.Count} picks={Pickups.Count} queue={spawnQueue.Count} walls={Walls.Count}");
     }
 
     void HandleGlobalInput()
@@ -542,10 +819,24 @@ public class GameManager : MonoBehaviour
         Application.Quit();
     }
 
+    /// <summary>Убирает лишних врагов (для автотеста).</summary>
+    public void ClearForTest()
+    {
+        for (int i = Enemies.Count - 1; i >= 0; i--)
+        {
+            Enemy e = Enemies[i];
+            if (e == null) continue;
+            e.dead = true;
+            Enemies.RemoveAt(i);
+            Destroy(e.gameObject);
+        }
+    }
+
     void ClearWorld()
     {
         foreach (Enemy e in Enemies) if (e != null) Destroy(e.gameObject);
         Enemies.Clear();
+        ClearWalls();
         foreach (Pickup p in Pickups) if (p != null && p.go != null) Destroy(p.go);
         Pickups.Clear();
         for (int i = 0; i < playerBullets.Count; i++) if (playerBullets[i].go != null) Destroy(playerBullets[i].go);
@@ -564,6 +855,7 @@ public class GameManager : MonoBehaviour
         spawnQueue.Clear();
         KillsInWave = 0;
         int budget = Mathf.RoundToInt(5f + w * 2.6f);
+        int tentacles = w >= 3 ? Mathf.Max(1, Mathf.FloorToInt(budget * 0.08f)) : 0;
         int grunts = Mathf.RoundToInt(budget * 0.56f);
         int shooters = w >= 3 ? Mathf.RoundToInt(budget * 0.22f) : 0;
         int splitters = w >= 5 ? Mathf.RoundToInt(budget * 0.14f) : 0;
@@ -572,6 +864,7 @@ public class GameManager : MonoBehaviour
         for (int i = 0; i < shooters; i++) spawnQueue.Add(EnemyKind.Shooter);
         for (int i = 0; i < splitters; i++) spawnQueue.Add(EnemyKind.Splitter);
         for (int i = 0; i < tanks; i++) spawnQueue.Add(EnemyKind.Tank);
+        for (int i = 0; i < tentacles; i++) spawnQueue.Add(EnemyKind.Tentacle);
         // Перемешиваем.
         for (int i = spawnQueue.Count - 1; i > 0; i--)
         {
@@ -585,9 +878,10 @@ public class GameManager : MonoBehaviour
         spawnTimer = 0.5f;
         waitingNextWave = false;
         waveClearTimer = 0f;
+        GenerateWalls(w);
         Announce("ВОЛНА " + w, new Color(0.3f, 0.92f, 1f), 1.8f);
         PlaySfx(sndWave, 0.8f);
-        Debug.Log($"[NEON] start wave {w}: total={WaveTotal} grunts={grunts} shooters={shooters} splitters={splitters} tanks={tanks}");
+        Debug.Log($"[NEON] start wave {w}: total={WaveTotal} grunts={grunts} shooters={shooters} splitters={splitters} tanks={tanks} tentacles={tentacles} walls={Walls.Count}");
     }
 
     void WaveCleared()
@@ -610,6 +904,15 @@ public class GameManager : MonoBehaviour
             float r = Random.Range(6.5f, Half - 1.3f - margin);
             p = new Vector3(Mathf.Cos(ang) * r, 0f, Mathf.Sin(ang) * r);
             if (Player != null && (p - PlayerPos).sqrMagnitude < 20f) continue;
+            if (Walls.Count > 0)
+            {
+                bool inside = false;
+                for (int i = 0; i < Walls.Count; i++)
+                {
+                    if (RectDist(p.x, p.z, Walls[i].cx, Walls[i].cz, Walls[i].hx, Walls[i].hz) < 1.3f) { inside = true; break; }
+                }
+                if (inside) continue;
+            }
             return p;
         }
         return p;
@@ -624,6 +927,7 @@ public class GameManager : MonoBehaviour
             case EnemyKind.Shooter: return shooterMat;
             case EnemyKind.Splitter: return splitterMat;
             case EnemyKind.Mini: return miniMat;
+            case EnemyKind.Tentacle: return tentacleMat;
             default: return gruntMat;
         }
     }
@@ -636,12 +940,14 @@ public class GameManager : MonoBehaviour
             case EnemyKind.Shooter: return new Color(1f, 0.55f, 0.14f);
             case EnemyKind.Splitter: return new Color(0.62f, 0.36f, 1f);
             case EnemyKind.Mini: return new Color(0.82f, 0.62f, 1f);
+            case EnemyKind.Tentacle: return new Color(0.2f, 0.95f, 0.72f);
             default: return new Color(1f, 0.18f, 0.55f);
         }
     }
 
     public Enemy SpawnEnemy(EnemyKind kind, Vector3 pos, float delay = 0f)
     {
+        pos = FindFreePoint(pos, RadiusFor(kind) + 0.2f);
         GameObject go = new GameObject("Enemy_" + kind);
         go.transform.position = new Vector3(pos.x, 0f, pos.z);
         Enemy e = go.AddComponent<Enemy>();
@@ -659,6 +965,7 @@ public class GameManager : MonoBehaviour
             case EnemyKind.Shooter: return 0.5f;
             case EnemyKind.Splitter: return 0.75f;
             case EnemyKind.Mini: return 0.34f;
+            case EnemyKind.Tentacle: return 0.62f;
             default: return 0.55f;
         }
     }
@@ -813,11 +1120,24 @@ public class GameManager : MonoBehaviour
         for (int i = playerBullets.Count - 1; i >= 0; i--)
         {
             Bullet b = playerBullets[i];
-            Vector3 p = b.t.position + b.dir * b.speed * dt;
+            Vector3 prev = b.t.position;
+            Vector3 p = prev + b.dir * b.speed * dt;
             p.y = 0.45f;
             b.t.position = p;
             b.life -= dt;
             bool dead = b.life <= 0f || Mathf.Abs(p.x) > Half || Mathf.Abs(p.z) > Half;
+            if (!dead && IsWallAt(p, 0.06f))
+            {
+                dead = true;
+                float t = 0.5f;
+                for (int k = 0; k < 4; k++)
+                {
+                    float tt = (k + 1) / 5f;
+                    Vector3 mid = Vector3.Lerp(prev, p, tt);
+                    if (IsWallAt(mid, 0.06f)) { t = tt; break; }
+                }
+                SpawnSpark(Vector3.Lerp(prev, p, t), Vector3.zero, 0.7f, 0.2f, new Color(0.4f, 0.9f, 1f, 0.75f), 0.6f);
+            }
             if (!dead)
             {
                 for (int j = Enemies.Count - 1; j >= 0; j--)
@@ -846,11 +1166,17 @@ public class GameManager : MonoBehaviour
         for (int i = enemyBullets.Count - 1; i >= 0; i--)
         {
             Bullet b = enemyBullets[i];
-            Vector3 p = b.t.position + b.dir * b.speed * dt;
+            Vector3 prev = b.t.position;
+            Vector3 p = prev + b.dir * b.speed * dt;
             p.y = 0.45f;
             b.t.position = p;
             b.life -= dt;
             bool dead = b.life <= 0f || Mathf.Abs(p.x) > Half || Mathf.Abs(p.z) > Half;
+            if (!dead && IsWallAt(p, 0.06f))
+            {
+                dead = true;
+                SpawnSpark(p, Vector3.zero, 0.55f, 0.15f, new Color(1f, 0.5f, 0.25f, 0.7f), 0.4f);
+            }
             if (!dead && Player != null && Player.gameObject.activeSelf)
             {
                 Vector3 d = PlayerPos - p;
@@ -875,6 +1201,7 @@ public class GameManager : MonoBehaviour
     public void SpawnPickup(PickupType type, Vector3 pos)
     {
         if (Pickups.Count >= 8) return;
+        pos = FindFreePoint(pos, 0.6f);
         Color c;
         switch (type)
         {

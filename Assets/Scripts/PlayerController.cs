@@ -94,6 +94,11 @@ public class PlayerController : MonoBehaviour
         invulnTimer = Mathf.Max(invulnTimer, seconds);
     }
 
+    public void ClearProtection()
+    {
+        invulnTimer = 0f;
+    }
+
     public void AddRapid(float seconds)
     {
         rapidTimer = Mathf.Max(rapidTimer, seconds);
@@ -183,6 +188,18 @@ public class PlayerController : MonoBehaviour
             if (pos.x < -lim) { pos.x = -lim; velocity.x = 0f; }
             if (pos.z > lim) { pos.z = lim; velocity.z = 0f; }
             if (pos.z < -lim) { pos.z = -lim; velocity.z = 0f; }
+            if (gm.Walls.Count > 0)
+            {
+                bool blocked;
+                Vector3 before = pos;
+                pos = gm.ResolveCircle(pos, Radius, out blocked);
+                if (blocked)
+                {
+                    // Движение вдоль стены не гасим, только компоненту, упёршуюся в неё.
+                    Vector3 push = pos - before;
+                    if (Mathf.Abs(push.x) > Mathf.Abs(push.z)) velocity.x = 0f; else velocity.z = 0f;
+                }
+            }
 
             transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(aimDir, Vector3.up), 1f - Mathf.Exp(-25f * dt));
 

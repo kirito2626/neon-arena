@@ -43,12 +43,12 @@ Launcher/
 
 ```json
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "releasedAt": "2026-12-31",
   "notes": "Что нового…",
-  "url": "https://github.com/kirito2626/neon-arena/releases/download/v1.1.0/NeonArena-1.1.0.zip",
-  "sha256": "e63b6e0f9db3ffb665c7384a056108c02e94f1d8ec07084da8bf860b67a9b6a9",
-  "size": 33911179,
+  "url": "https://github.com/kirito2626/neon-arena/releases/download/v1.2.0/NeonArena-1.2.0.zip",
+  "sha256": "<sha256 архива>",
+  "size": 34000000,
   "executable": "NeonArena.exe"
 }
 ```
@@ -89,7 +89,7 @@ Launcher\bin\neon-launcher-cli.exe -manifest http://127.0.0.1:8765/manifest.json
 
 ```powershell
 # выпустить новую версию игры на GitHub
-powershell -ExecutionPolicy Bypass -File Launcher\scripts\publish-release.ps1 -Version 1.2.0 -Notes "Что нового"
+powershell -ExecutionPolicy Bypass -File Launcher\scripts\publish-release.ps1 -Version 1.3.0 -Notes "Что нового"
 
 # приложить к релизу дистрибутив лаунчера (одним из способов)
 powershell -ExecutionPolicy Bypass -File Launcher\scripts\publish-release.ps1 -Version 1.2.0 -NoPack -ExtraAssets "Release\NeonLauncher.zip"
